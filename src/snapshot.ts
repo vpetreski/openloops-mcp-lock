@@ -3,7 +3,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { TrustedMcp } from 'openloops/core'
 import { buildManifest, type McpManifest, type McpToolSnapshot } from 'openloops/mcps'
 
-import { PACKAGE_NAME, PACKAGE_VERSION } from './version.ts'
+import { PACKAGE_NAME, PACKAGE_VERSION } from './version.js'
 
 /** The part of an MCP SDK `Client` a snapshot needs, so tests and custom transports can pass their own. */
 export type McpListingClient = Pick<Client, 'listTools' | 'getInstructions'>
@@ -40,12 +40,25 @@ export const connectHttp: ConnectMcp = async server => {
     return { client, close: () => client.close() }
 }
 
-/** Connects, snapshots and always closes the connection. */
-export const snapshotServer = async (server: TrustedMcp, connect: ConnectMcp = connectHttp): Promise<McpManifest> => {
-    const { client, close } = await connect(server)
+/** The default time a snapshot may take, in milliseconds. */
+export const DEFAULT_TIMEOUT_MS = 10_000
+
+/**
+ * Connects, snapshots and always closes the connection, also when the server does not answer within `timeoutMs`:
+ * a hung server cannot pile up open connections.
+ */
+export const snapshotServer = async (server: TrustedMcp, connect: ConnectMcp = connectHttp, timeoutMs: number = DEFAULT_TIMEOUT_MS): Promise<McpManifest> => {
+    const opened = connect(server)
+    const work = opened.then(({ client }) => snapshotClient(client))
+    let timer: NodeJS.Timeout | undefined
+    const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => { reject(new Error(`MCP server "${server.name}" did not answer within ${timeoutMs} ms`)) }, timeoutMs)
+    })
     try {
-        return await snapshotClient(client)
+        return await Promise.race([work, timeout])
     } finally {
-        await close().catch(() => undefined)
+        clearTimeout(timer)
+        work.catch(() => undefined)
+        opened.then(({ close }) => close()).catch(() => undefined)
     }
 }

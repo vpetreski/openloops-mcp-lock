@@ -23,6 +23,7 @@ jobs:
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
       - run: npm ci --ignore-scripts
       - run: npm run check
-      - run: npm publish --provenance --access public
+      # The checks just ran; --ignore-scripts keeps prepublishOnly from running them twice.
+      - run: npm publish --provenance --access public --ignore-scripts
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

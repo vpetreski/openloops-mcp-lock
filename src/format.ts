@@ -1,5 +1,5 @@
-import type { Comparison } from './compare.ts'
-import type { ServerVerdict } from './verify.ts'
+import type { Comparison } from './compare.js'
+import type { ServerVerdict } from './verify.js'
 
 const short = (hash: string): string => hash.slice(0, 12)
 
@@ -8,8 +8,8 @@ export const formatComparison = (name: string, comparison: Comparison): string =
     if (comparison.status === 'match') return `ok    ${name}  ${short(comparison.liveHash)}`
     const lines = [`DRIFT ${name}  ${short(comparison.lockedHash)} -> ${short(comparison.liveHash)}  (highest: ${comparison.severity ?? 'none'})`]
     for (const finding of comparison.findings) lines.push(`      [${finding.severity}] ${finding.message}`)
-    if (!comparison.openloopsWouldAskUser && comparison.findings.some(finding => finding.severity !== 'low')) {
-        lines.push('      note: openloops\' own needsUserReview() would not ask the user about this diff')
+    if (!comparison.openloopsNeedsUserReview && comparison.findings.some(finding => finding.severity !== 'low')) {
+        lines.push('      note: needsUserReview() is false for this diff, so for a server a user added, openloops\' model review could approve it without the user')
     }
     return lines.join('\n')
 }

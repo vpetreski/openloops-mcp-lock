@@ -77,18 +77,33 @@ describe('verifyTrustedMcps', () => {
         expect(allowed.trustedMcps).toEqual([unknown])
     })
 
-    it('times out a server that never answers', async () => {
+    it('times out a server that never answers, and closes its connection', async () => {
         const { lock } = await setup()
-        const result = await verifyTrustedMcps([BUDGET], { lock, timeoutMs: 20, connect: () => new Promise(() => undefined) })
+        const close = vi.fn(() => Promise.resolve())
+        const hung = {
+            listTools: () => new Promise<never>(() => undefined),
+            getInstructions: () => undefined,
+        }
+        const result = await verifyTrustedMcps([BUDGET], { lock, timeoutMs: 20, connect: () => Promise.resolve({ client: hung, close }) })
+
         expect(result.verdicts[0]).toMatchObject({ status: 'error', error: 'MCP server "budget" did not answer within 20 ms' })
+        expect(close).toHaveBeenCalledOnce()
     })
 
-    it('refuses a lockfile that was edited by hand', async () => {
+    it('lets a change of server instructions pass the default failOn, and fails it at low', async () => {
+        const { servers, connect, lock } = await setup()
+        ;(servers.catalog as FakeServer).instructions = 'Now with new instructions.'
+
+        expect((await verifyTrustedMcps([CATALOG], { lock, connect })).ok).toBe(true)
+        expect((await verifyTrustedMcps([CATALOG], { lock, connect, failOn: 'low' })).trustedMcps).toEqual([])
+    })
+
+    it('refuses a lockfile entry that no longer matches its hash', async () => {
         const { lock } = await setup()
         const budget = lock.servers.budget
         if (!budget) throw new Error('missing budget')
         const tampered: Lockfile = { ...lock, servers: { ...lock.servers, budget: { ...budget, tools: [] } } }
-        expect(() => createVerifier({ lock: tampered })).toThrow('edited by hand')
+        expect(() => createVerifier({ lock: tampered })).toThrow('does not match its own hash')
     })
 })
 
@@ -113,6 +128,38 @@ describe('createVerifier', () => {
         const result = await verify([BUDGET])
         expect(result.trustedMcps).toEqual([])
         expect(onReport).toHaveBeenCalledTimes(4)
+    })
+
+    it('shares one snapshot between concurrent calls', async () => {
+        const { servers, connect, lock } = await setup()
+        const verify = createVerifier({ lock, connect })
+        const budget = servers.budget as FakeServer
+        const before = budget.connections
+
+        await Promise.all([verify([BUDGET]), verify([BUDGET]), verify([BUDGET])])
+        expect(budget.connections - before).toBe(1)
+    })
+
+    it('sweeps expired snapshots and caps the cache, so per-session tokens do not grow it', async () => {
+        const { servers, connect, lock } = await setup()
+        let clock = 0
+        const verify = createVerifier({ lock, connect, cacheTtlMs: 1_000, cacheMaxEntries: 2, now: () => clock })
+        const budget = servers.budget as FakeServer
+        const session = (token: string): TrustedMcp => ({ ...BUDGET, headers: { Authorization: `Bearer ${token}` } })
+        const before = budget.connections
+
+        await verify([session('a')])
+        await verify([session('b')])
+        await verify([session('c')]) // the cap evicts the oldest snapshot, the one of session a
+        await verify([session('b')]) // still cached
+        expect(budget.connections - before).toBe(3)
+
+        await verify([session('a')]) // listed again
+        expect(budget.connections - before).toBe(4)
+
+        clock = 5_000
+        await verify([session('c')]) // expired: swept and listed again
+        expect(budget.connections - before).toBe(5)
     })
 
     it('does not cache a failed snapshot', async () => {

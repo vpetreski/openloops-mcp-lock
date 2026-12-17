@@ -6,7 +6,7 @@
  */
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-// eslint-disable-next-line @typescript-eslint/no-deprecated -- the low-level server gives exact control of tools/list
+// The low-level Server gives exact control of tools/list.
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { ListToolsRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js'
 import type { TrustedMcp } from 'openloops/core'

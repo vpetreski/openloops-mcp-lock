@@ -3,12 +3,12 @@ import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { TrustedMcp } from 'openloops/core'
 
-import type { Severity } from './compare.ts'
-import { formatVerdict } from './format.ts'
-import { DEFAULT_LOCKFILE, emptyLockfile, lockEntry, readLockfile, withServer, writeLockfile } from './lockfile.ts'
-import { connectHttp, snapshotServer, type ConnectMcp } from './snapshot.ts'
-import { createVerifier } from './verify.ts'
-import { PACKAGE_VERSION } from './version.ts'
+import type { Severity } from './compare.js'
+import { formatVerdict } from './format.js'
+import { DEFAULT_LOCKFILE, emptyLockfile, lockEntry, readLockfile, withServer, writeLockfile } from './lockfile.js'
+import { connectHttp, DEFAULT_TIMEOUT_MS, snapshotServer, type ConnectMcp } from './snapshot.js'
+import { createVerifier } from './verify.js'
+import { PACKAGE_VERSION } from './version.js'
 
 export const DEFAULT_CONFIG = 'mcp-lock.config.json'
 
@@ -22,6 +22,7 @@ Options:
   -c, --config <file>     Servers to lock (default: ${DEFAULT_CONFIG})
   -l, --lockfile <file>   Lockfile path (default: ${DEFAULT_LOCKFILE})
       --fail-on <level>   check: lowest severity that fails, low | medium | high (default: medium)
+      --timeout <ms>      Time each server has to answer (default: ${String(DEFAULT_TIMEOUT_MS)})
       --json              check: print the verdicts as JSON
   -h, --help              Show this help
   -v, --version           Show the version
@@ -70,8 +71,8 @@ export const readConfig = async (path: string, env: CliIo['env']): Promise<Trust
         if (typeof server?.name !== 'string' || typeof server.url !== 'string') throw new UsageError(`${where} needs a name and a url`)
         if (names.has(server.name)) throw new UsageError(`${where}: the name "${server.name}" is used twice`)
         names.add(server.name)
-        const headers = server.headers === undefined ? undefined : server.headers as Record<string, unknown>
-        if (headers !== undefined && (typeof headers !== 'object' || Object.values(headers).some(value => typeof value !== 'string'))) {
+        const headers = server.headers
+        if (headers !== undefined && (typeof headers !== 'object' || headers === null || Array.isArray(headers) || Object.values(headers).some(value => typeof value !== 'string'))) {
             throw new UsageError(`${where}: headers must be an object of texts`)
         }
         return {
@@ -82,10 +83,10 @@ export const readConfig = async (path: string, env: CliIo['env']): Promise<Trust
     })
 }
 
-const lock = async (servers: TrustedMcp[], lockfile: string, io: CliIo, connect: ConnectMcp): Promise<number> => {
+const lock = async (servers: TrustedMcp[], lockfile: string, timeoutMs: number, io: CliIo, connect: ConnectMcp): Promise<number> => {
     let next = emptyLockfile()
     for (const server of servers) {
-        const manifest = await snapshotServer(server, connect)
+        const manifest = await snapshotServer(server, connect, timeoutMs)
         next = withServer(next, server.name, lockEntry(server.url, manifest))
         io.stdout(`locked ${server.name}  ${String(manifest.tools.length)} tools  ${manifest.hash.slice(0, 12)}`)
     }
@@ -94,9 +95,11 @@ const lock = async (servers: TrustedMcp[], lockfile: string, io: CliIo, connect:
     return 0
 }
 
-const check = async (servers: TrustedMcp[], lockfile: string, failOn: Severity, json: boolean, io: CliIo, connect: ConnectMcp): Promise<number> => {
+interface CheckOptions { lockfile: string, failOn: Severity, json: boolean, timeoutMs: number }
+
+const check = async (servers: TrustedMcp[], { lockfile, failOn, json, timeoutMs }: CheckOptions, io: CliIo, connect: ConnectMcp): Promise<number> => {
     const lockData = await readLockfile(lockfile)
-    const result = await createVerifier({ lock: lockData, failOn, connect, cacheTtlMs: 0 })(servers)
+    const result = await createVerifier({ lock: lockData, failOn, connect, timeoutMs, cacheTtlMs: 0 })(servers)
     const locked = Object.keys(lockData.servers).filter(name => !servers.some(server => server.name === name))
 
     if (json) {
@@ -119,6 +122,7 @@ export const runCli = async (argv: string[], io: CliIo): Promise<number> => {
                 config: { type: 'string', short: 'c', default: DEFAULT_CONFIG },
                 lockfile: { type: 'string', short: 'l', default: DEFAULT_LOCKFILE },
                 'fail-on': { type: 'string', default: 'medium' },
+                timeout: { type: 'string', default: String(DEFAULT_TIMEOUT_MS) },
                 json: { type: 'boolean', default: false },
                 help: { type: 'boolean', short: 'h', default: false },
                 version: { type: 'boolean', short: 'v', default: false },
@@ -132,12 +136,15 @@ export const runCli = async (argv: string[], io: CliIo): Promise<number> => {
         const failOn = values['fail-on']
         if (!isSeverity(failOn)) throw new UsageError(`--fail-on must be one of ${SEVERITIES.join(', ')}`)
 
+        const timeoutMs = Number(values.timeout)
+        if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) throw new UsageError('--timeout must be a positive number of milliseconds')
+
         const servers = await readConfig(resolve(io.cwd, values.config), io.env)
         const lockfile = resolve(io.cwd, values.lockfile)
         const connect = io.connect ?? connectHttp
 
-        if (command === 'lock') return await lock(servers, lockfile, io, connect)
-        if (command === 'check') return await check(servers, lockfile, failOn, values.json, io, connect)
+        if (command === 'lock') return await lock(servers, lockfile, timeoutMs, io, connect)
+        if (command === 'check') return await check(servers, { lockfile, failOn, json: values.json, timeoutMs }, io, connect)
         throw new UsageError(`Unknown command "${command}"`)
     } catch (error) {
         io.stderr(`openloops-mcp-lock: ${error instanceof Error ? error.message : String(error)}`)

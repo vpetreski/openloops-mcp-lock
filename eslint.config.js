@@ -6,6 +6,7 @@ export default tseslint.config(
     js.configs.recommended,
     ...tseslint.configs.strictTypeChecked,
     {
+        linterOptions: { reportUnusedDisableDirectives: 'error' },
         languageOptions: {
             parserOptions: {
                 projectService: { allowDefaultProject: ['eslint.config.js'] },

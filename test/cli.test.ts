@@ -1,13 +1,13 @@
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 
 import { runCli, type CliIo } from '../src/index.ts'
 import { budgetTools, fakeConnect, fakeServer, type FakeServer } from './support/fake-server.ts'
 
 const project = async (servers: Record<string, FakeServer>, env: Record<string, string> = { BUDGET_TOKEN: 'secret-token' }) => {
-    const cwd = await mkdtemp(join(tmpdir(), 'mcp-lock-cli-'))
+    const cwd = await temp('mcp-lock-cli-')
     await writeFile(join(cwd, 'mcp-lock.config.json'), JSON.stringify({
         servers: [{ name: 'budget', url: 'https://budget.example.com/mcp', headers: { Authorization: 'Bearer ${BUDGET_TOKEN}' } }],
     }))
@@ -16,6 +16,14 @@ const project = async (servers: Record<string, FakeServer>, env: Record<string, 
     const io: CliIo = { cwd, env, stdout: text => out.push(text), stderr: text => err.push(text), connect: fakeConnect(servers) }
     return { cwd, io, out, err }
 }
+
+const dirs: string[] = []
+const temp = async (prefix: string): Promise<string> => {
+    const dir = await mkdtemp(join(tmpdir(), prefix))
+    dirs.push(dir)
+    return dir
+}
+afterAll(async () => { await Promise.all(dirs.map(dir => rm(dir, { recursive: true, force: true }))) })
 
 describe('runCli', () => {
     it('locks, passes the check, then fails it when a confirmation disappears', async () => {
@@ -58,5 +66,13 @@ describe('runCli', () => {
         expect(await runCli(['--nope'], io)).toBe(2)
         expect(await runCli([], io)).toBe(2)
         expect(await runCli(['--help'], io)).toBe(0)
+        expect(await runCli(['check', '--timeout', 'soon'], io)).toBe(2)
+    })
+
+    it('rejects headers that are not an object of texts', async () => {
+        const { cwd, io, err } = await project({ budget: fakeServer() })
+        await writeFile(join(cwd, 'mcp-lock.config.json'), JSON.stringify({ servers: [{ name: 'budget', url: 'https://budget.example.com/mcp', headers: null }] }))
+        expect(await runCli(['lock'], io)).toBe(2)
+        expect(err.join('\n')).toContain('headers must be an object of texts')
     })
 })

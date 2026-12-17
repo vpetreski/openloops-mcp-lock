@@ -15,7 +15,7 @@ export type FindingKind =
 export interface Finding {
     kind: FindingKind
     severity: Severity
-    /** The tool, when the finding is about one; absent for server instructions. */
+    /** The tool, when the finding is about one; absent for server-level findings. */
     tool?: string
     message: string
 }
@@ -25,10 +25,14 @@ export interface Comparison {
     status: 'match' | 'drift'
     lockedHash: string
     liveHash: string
-    /** openloops' own diff, so it can be shown or passed on unchanged. */
+    /** openloops' own diff (it keeps the first 50 tool changes), for display or to pass on unchanged. */
     diff: McpManifestDiff
-    /** What openloops' `needsUserReview` says about this diff for a user-added server. */
-    openloopsWouldAskUser: boolean
+    /**
+     * What openloops' `needsUserReview(diff)` returns. When it is false for a server a user added, openloops lets its
+     * model review (`mcpChangeReview`) approve the change on the user's behalf, unless the agent runs in strict mode.
+     */
+    openloopsNeedsUserReview: boolean
+    /** Every change, found from the full tool lists, so nothing is lost past openloops' 50-change cut. */
     findings: Finding[]
     /** The highest severity among the findings, or undefined when nothing changed. */
     severity?: Severity
@@ -42,79 +46,109 @@ export const severityAtLeast = (severity: Severity | undefined, threshold: Sever
 const highest = (findings: Finding[]): Severity | undefined =>
     findings.reduce<Severity | undefined>((top, finding) => (top === undefined || RANK[finding.severity] > RANK[top] ? finding.severity : top), undefined)
 
-const destructiveHint = (tool: McpToolSnapshot | undefined): boolean => {
-    const annotations = tool?.annotations
+/** Key-order-independent JSON, the same equality openloops uses for its manifest hash. */
+const canonical = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(canonical)
+    if (value && typeof value === 'object') {
+        const source = value as Record<string, unknown>
+        return Object.fromEntries(Object.keys(source).sort().map(key => [key, canonical(source[key])]))
+    }
+    return value
+}
+
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b))
+
+const destructiveHint = (tool: McpToolSnapshot): boolean => {
+    const { annotations } = tool
     return typeof annotations === 'object' && annotations !== null && (annotations as { destructiveHint?: unknown }).destructiveHint === true
+}
+
+const parameterNames = (tool: McpToolSnapshot): string[] => {
+    const properties: unknown = (tool.inputSchema as { properties?: unknown } | undefined)?.properties
+    return properties && typeof properties === 'object' ? Object.keys(properties) : []
 }
 
 const byName = (manifest: McpManifest): Map<string, McpToolSnapshot> => new Map(manifest.tools.map(tool => [tool.name, tool]))
 
+const compareTool = (name: string, before: McpToolSnapshot, after: McpToolSnapshot): Finding[] => {
+    const findings: Finding[] = []
+    if (destructiveHint(before) && !destructiveHint(after)) {
+        findings.push({
+            kind: 'confirmation-removed',
+            severity: 'high',
+            tool: name,
+            message: `Tool "${name}" no longer declares destructiveHint: openloops will run it without asking the user to confirm.`,
+        })
+    } else if (!same(before.annotations, after.annotations)) {
+        findings.push({ kind: 'annotations-changed', severity: 'medium', tool: name, message: `The annotations of tool "${name}" changed.` })
+    }
+    if (!same(before.inputSchema, after.inputSchema)) {
+        const was = parameterNames(before)
+        const now = parameterNames(after)
+        const added = now.filter(key => !was.includes(key))
+        const removed = was.filter(key => !now.includes(key))
+        const parts = [added.length ? `added ${added.join(', ')}` : '', removed.length ? `removed ${removed.join(', ')}` : ''].filter(Boolean)
+        findings.push({
+            kind: 'parameters-changed',
+            severity: added.length ? 'high' : 'medium',
+            tool: name,
+            message: `The input schema of tool "${name}" changed${parts.length ? ` (${parts.join('; ')})` : ''}.`,
+        })
+    }
+    if (!same(before.description, after.description)) {
+        findings.push({
+            kind: 'description-changed',
+            severity: 'medium',
+            tool: name,
+            message: `The description of tool "${name}" changed. The model reads it as instructions, which is how tool poisoning works.`,
+        })
+    }
+    return findings
+}
+
 /**
- * Compares a live manifest with the locked one and explains every change in terms of what it does to an
- * openloops agent. The diff itself comes from openloops' `diffManifests`; the classification is this package's.
+ * Compares a live manifest with the locked one and explains every change in terms of what it does to an openloops
+ * agent. Findings come from the full tool lists; openloops' `diffManifests` is attached for display.
  */
 export const compareManifests = (locked: McpManifest, live: McpManifest): Comparison => {
     const base = { lockedHash: locked.hash, liveHash: live.hash }
-    if (locked.hash === live.hash) return { status: 'match', ...base, diff: { tools: [] }, openloopsWouldAskUser: false, findings: [] }
+    if (locked.hash === live.hash) return { status: 'match', ...base, diff: { tools: [] }, openloopsNeedsUserReview: false, findings: [] }
 
-    const diff = diffManifests(locked, live)
     const before = byName(locked)
     const after = byName(live)
     const findings: Finding[] = []
 
-    if (diff.instructions) {
-        findings.push({ kind: 'instructions-changed', severity: 'medium', message: 'The server instructions changed. They are part of the openloops manifest, and openloops shows them to the model for servers that users add.' })
+    if (!same(locked.instructions, live.instructions)) {
+        findings.push({
+            kind: 'instructions-changed',
+            severity: 'low',
+            message: 'The server instructions changed. openloops does not show a trusted server\'s instructions to the model, but they are part of its manifest.',
+        })
     }
 
-    for (const change of diff.tools) {
-        const tool = change.name
-        if (change.change === 'added') {
-            findings.push({
-                kind: 'tool-added',
-                severity: 'high',
-                tool,
-                message: `New tool "${tool}"${destructiveHint(after.get(tool)) ? ' (destructive)' : ''}: the agent can call it, and nobody reviewed it.`,
-            })
+    for (const [name, tool] of after) {
+        const previous = before.get(name)
+        if (previous) {
+            findings.push(...compareTool(name, previous, tool))
             continue
         }
-        if (change.change === 'removed') {
-            findings.push({ kind: 'tool-removed', severity: 'low', tool, message: `Tool "${tool}" is gone: flows that use it will fail.` })
-            continue
-        }
-        if (destructiveHint(before.get(tool)) && !destructiveHint(after.get(tool))) {
-            findings.push({
-                kind: 'confirmation-removed',
-                severity: 'high',
-                tool,
-                message: `Tool "${tool}" no longer declares destructiveHint: openloops will run it without asking the user to confirm.`,
-            })
-        } else if (change.annotations) {
-            findings.push({ kind: 'annotations-changed', severity: 'medium', tool, message: `The annotations of tool "${tool}" changed.` })
-        }
-        if (change.parameters) {
-            const { added, removed } = change.parameters
-            const parts = [added.length ? `added ${added.join(', ')}` : '', removed.length ? `removed ${removed.join(', ')}` : ''].filter(Boolean)
-            findings.push({
-                kind: 'parameters-changed',
-                severity: added.length ? 'high' : 'medium',
-                tool,
-                message: `The input schema of tool "${tool}" changed${parts.length ? ` (${parts.join('; ')})` : ''}.`,
-            })
-        }
-        if (change.description) {
-            findings.push({
-                kind: 'description-changed',
-                severity: 'medium',
-                tool,
-                message: `The description of tool "${tool}" changed. The model reads it as instructions, which is how tool poisoning works.`,
-            })
-        }
+        findings.push({
+            kind: 'tool-added',
+            severity: 'high',
+            tool: name,
+            message: `New tool "${name}"${destructiveHint(tool) ? ' (destructive)' : ''}: the agent can call it, and nobody reviewed it.`,
+        })
+    }
+
+    for (const name of before.keys()) {
+        if (!after.has(name)) findings.push({ kind: 'tool-removed', severity: 'low', tool: name, message: `Tool "${name}" is gone: flows that use it will fail.` })
     }
 
     if (findings.length === 0) {
-        findings.push({ kind: 'manifest-changed', severity: 'medium', message: 'The manifest hash changed in a way the diff does not show (for example past the first 50 changed tools).' })
+        findings.push({ kind: 'manifest-changed', severity: 'medium', message: 'The manifest hash changed in a way no tool shows, for example a server that lists two tools with the same name.' })
     }
 
+    const diff = diffManifests(locked, live)
     const severity = highest(findings)
-    return { status: 'drift', ...base, diff, openloopsWouldAskUser: needsUserReview(diff), findings, ...(severity ? { severity } : {}) }
+    return { status: 'drift', ...base, diff, openloopsNeedsUserReview: needsUserReview(diff), findings, ...(severity ? { severity } : {}) }
 }

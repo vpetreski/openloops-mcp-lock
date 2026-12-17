@@ -47,12 +47,15 @@ export const withServer = (lock: Lockfile, name: string, entry: LockedServer): L
 }
 
 /**
- * Rebuilds the openloops manifest of a locked server and checks that its hash still matches the stored one,
- * so a hand-edited lockfile cannot approve tools nobody snapshotted.
+ * Rebuilds the openloops manifest of a locked server and checks that its hash still matches the stored one. This is
+ * an integrity check against accidental edits, not tamper-proofing: anyone who edits the file can recompute a hash.
+ * Review lockfile changes like code.
  */
 export const lockedManifest = (name: string, entry: LockedServer): McpManifest => {
     const manifest = buildManifest({ ...(entry.instructions === undefined ? {} : { instructions: entry.instructions }), tools: entry.tools }, new Date(entry.lockedAt))
-    if (manifest.hash !== entry.hash) throw new LockfileError(`The lockfile entry "${name}" does not match its own hash: it was edited by hand. Run "openloops-mcp-lock lock" again.`)
+    if (manifest.hash !== entry.hash) {
+        throw new LockfileError(`The lockfile entry "${name}" does not match its own hash: it was edited, or the installed openloops hashes manifests differently. Run "openloops-mcp-lock lock" again and review the change.`)
+    }
     return manifest
 }
 

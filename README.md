@@ -62,8 +62,10 @@ DRIFT budget  fb0e6a080244 -> 1a3b42b703bd  (highest: high)
 Lock check failed (fail-on: medium).
 ```
 
-Options: `--config`, `--lockfile`, `--fail-on low|medium|high` (default `medium`) and `--json`. Exit codes: 0 match,
-1 drift, 2 usage or config error.
+Options: `--config`, `--lockfile`, `--fail-on low|medium|high` (default `medium`), `--timeout <ms>` (default 10 000)
+and `--json`. Exit codes: 0 when every server matches; 1 when a server drifted at or above `--fail-on`, is missing from
+the lockfile, moved to another URL or could not be listed; 2 for a usage, config or lockfile error, or when `lock`
+cannot reach a server.
 
 ## Use it before every run
 
@@ -87,8 +89,10 @@ A server that drifted, is missing from the lockfile, moved to another URL or can
 `'report'` (keep the server, report only).
 
 Live manifests are cached for `cacheTtlMs` (default 60 s) per server **and per set of headers**, so tenants with
-different tokens never share a snapshot, and a busy process lists each server at most once a minute. A failed listing
-is never cached. Each listing has a `timeoutMs` (default 10 s).
+different tokens never share a snapshot, and concurrent runs share one listing. Expired snapshots are swept on every
+call and the cache holds at most `cacheMaxEntries` (default 1 000, least recently used out first), so per-session
+tokens cannot grow it. A failed listing is never cached. Each listing has a `timeoutMs` (default 10 s), after which
+its connection is closed.
 
 ## What counts as drift
 
@@ -102,19 +106,23 @@ an openloops agent and rates it:
 | `parameters-changed` | high if a parameter was added, else medium | new inputs change what a call can do |
 | `description-changed` | medium | the model reads descriptions as instructions; this is how tool poisoning works |
 | `annotations-changed` | medium | any other annotation change, such as `readOnlyHint` |
-| `instructions-changed` | medium | part of the manifest; openloops shows them to the model for servers users add |
+| `instructions-changed` | low | part of the manifest; openloops shows them to the model only for servers users add |
 | `tool-removed` | low | breaks flows, cannot widen what the agent does |
 | `manifest-changed` | medium | the hash changed in a way the diff does not show |
 
-openloops' `needsUserReview()` does not ask the user about a description-only change. The verdict carries
-`openloopsWouldAskUser`, and the report notes when a finding of medium or higher would have passed that check.
+Findings come from the full tool lists, so a change past the 50 that openloops keeps in its diff is still seen.
+Each comparison also carries `openloopsNeedsUserReview`, what openloops' `needsUserReview()` says about the diff. It is
+false for a description-only change: for a server a user added, openloops then lets its model review
+(`mcpChangeReview`) approve the change on the user's behalf, unless the agent runs in strict mode. The CLI notes it
+when that happens to a finding of medium or higher.
 
 ## One hash with openloops
 
 Snapshots are taken the way openloops' `McpServer#inspect` takes them (every page of `tools/list` plus the server
 instructions) and hashed with openloops' own `buildManifest`, so the lock hash is the value openloops stores as a
 server's or connector's `approvedHash`. A test asserts that the two hashes are equal. The lockfile also checks itself:
-an entry whose tools were edited by hand no longer matches its hash and is refused.
+an entry whose tools no longer match its hash is refused. That catches accidental edits and a change in how openloops
+hashes; it is not tamper-proofing, so review lockfile changes like code.
 
 ## API
 
@@ -123,7 +131,7 @@ an entry whose tools were edited by hand no longer matches its hash and is refus
 | `createVerifier(options)` | returns `verify(trustedMcps)`, which resolves to `{ trustedMcps, verdicts, ok }`; keeps the cache |
 | `verifyTrustedMcps(trustedMcps, options)` | one check without a cache |
 | `snapshotServer(server, connect?)` / `snapshotClient(client)` | an openloops `McpManifest` of a live server |
-| `compareManifests(locked, live)` | `{ status, diff, findings, severity, openloopsWouldAskUser }` |
+| `compareManifests(locked, live)` | `{ status, diff, findings, severity, openloopsNeedsUserReview }` |
 | `readLockfile` / `writeLockfile` / `parseLockfile` / `lockEntry` / `withServer` | the lockfile |
 | `formatVerdict` / `formatComparison` | the text the CLI prints |
 | `runCli(argv, io)` | the CLI as a function |
@@ -148,6 +156,10 @@ npm run example
 - A server that lists different tools for different users needs one lock entry per variant; today the lock holds one
   manifest per server name.
 - Only tool lists and instructions are pinned, like openloops' own manifest. Resources and prompts are not.
+- Dropping a trusted server frees its name: openloops then loads a connector or a user's own server with that name, under
+  that server's own approval rules
+  ([`agent.ts` L1040-1056](https://github.com/jbarcosdev/openloops/blob/d4392c3983a7fdc27173b199c0a610e6c7c7cea6/src/harness/agent.ts#L1040-L1056)).
+  Use `onDrift: 'throw'` where that matters.
 
 ## Development
 

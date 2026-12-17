@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import type { TrustedMcp } from 'openloops/core'
 import type { McpManifest } from 'openloops/mcps'
 
-import { compareManifests, severityAtLeast, type Comparison, type Severity } from './compare.ts'
-import { lockedManifest, type Lockfile } from './lockfile.ts'
-import { connectHttp, snapshotServer, type ConnectMcp } from './snapshot.ts'
+import { compareManifests, severityAtLeast, type Comparison, type Severity } from './compare.js'
+import { lockedManifest, type Lockfile } from './lockfile.js'
+import { connectHttp, DEFAULT_TIMEOUT_MS, snapshotServer, type ConnectMcp } from './snapshot.js'
 
 /** What to do with a server that fails the check: leave it out of the run, stop the run, or only report it. */
 export type Policy = 'drop' | 'throw' | 'report'
@@ -21,6 +21,8 @@ export interface VerifyOptions {
     onError?: Policy
     /** How long a live manifest is reused, in milliseconds. `0` checks on every call. Default 60 000. */
     cacheTtlMs?: number
+    /** The most snapshots kept at once; expired ones are swept on every call, and the least recently used go first. Default 1 000. */
+    cacheMaxEntries?: number
     /** Abandons a snapshot that takes longer than this, in milliseconds. Default 10 000. */
     timeoutMs?: number
     /** How to reach a server. Defaults to Streamable HTTP with the server's headers. */
@@ -63,18 +65,6 @@ export class McpLockError extends Error {
 /** Verifies trusted MCP servers before a run. Keeps a cache, so create one verifier per process. */
 export type Verifier = (trustedMcps: TrustedMcp[]) => Promise<VerifyResult>
 
-class Timeout extends Error {}
-
-const withTimeout = async <T>(work: Promise<T>, ms: number, label: string): Promise<T> => {
-    let timer: NodeJS.Timeout | undefined
-    const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => { reject(new Timeout(`${label} did not answer within ${ms} ms`)) }, ms) })
-    try {
-        return await Promise.race([work, timeout])
-    } finally {
-        clearTimeout(timer)
-    }
-}
-
 /**
  * The cache key holds a hash of the headers, never the headers: two tenants with different tokens get their
  * own snapshot, because a server may list different tools for different users.
@@ -90,7 +80,8 @@ export const createVerifier = (options: VerifyOptions): Verifier => {
         onUnlocked = 'drop',
         onError = 'drop',
         cacheTtlMs = 60_000,
-        timeoutMs = 10_000,
+        cacheMaxEntries = 1_000,
+        timeoutMs = DEFAULT_TIMEOUT_MS,
         connect = connectHttp,
         onReport,
         now = Date.now,
@@ -99,13 +90,30 @@ export const createVerifier = (options: VerifyOptions): Verifier => {
     const locked = new Map(Object.entries(lock.servers).map(([name, entry]) => [name, { url: entry.url, manifest: lockedManifest(name, entry) }]))
     const cache = new Map<string, { manifest: Promise<McpManifest>, expires: number }>()
 
+    const sweep = (): void => {
+        const time = now()
+        for (const [key, entry] of cache) if (entry.expires <= time) cache.delete(key)
+    }
+
     const live = (server: TrustedMcp): Promise<McpManifest> => {
         const key = cacheKey(server)
         const hit = cache.get(key)
-        if (hit && hit.expires > now()) return hit.manifest
-        const manifest = withTimeout(snapshotServer(server, connect), timeoutMs, `MCP server "${server.name}"`)
-        cache.set(key, { manifest, expires: now() + cacheTtlMs })
-        manifest.catch(() => { if (cache.get(key)?.manifest === manifest) cache.delete(key) })
+        if (hit && hit.expires > now()) {
+            // Re-insert so the Map's insertion order stays least-recently-used first.
+            cache.delete(key)
+            cache.set(key, hit)
+            return hit.manifest
+        }
+        const manifest = snapshotServer(server, connect, timeoutMs)
+        if (cacheTtlMs > 0) {
+            cache.delete(key)
+            for (const oldest of cache.keys()) {
+                if (cache.size < cacheMaxEntries) break
+                cache.delete(oldest)
+            }
+            cache.set(key, { manifest, expires: now() + cacheTtlMs })
+            manifest.catch(() => { if (cache.get(key)?.manifest === manifest) cache.delete(key) })
+        }
         return manifest
     }
 
@@ -131,6 +139,7 @@ export const createVerifier = (options: VerifyOptions): Verifier => {
     }
 
     return async trustedMcps => {
+        sweep()
         const checks = await Promise.all(trustedMcps.map(check))
         const verdicts = checks.map(({ verdict }) => verdict)
         onReport?.(verdicts)
