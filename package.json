@@ -1,0 +1,72 @@
+{
+  "name": "openloops-mcp-lock",
+  "version": "0.1.0",
+  "description": "A lockfile for the trusted MCP servers of openloops agents: pin their tools, catch silent changes in CI and before every run",
+  "keywords": [
+    "openloops",
+    "mcp",
+    "model-context-protocol",
+    "lockfile",
+    "ai-agents",
+    "agent-security",
+    "supply-chain",
+    "tool-poisoning",
+    "human-in-the-loop"
+  ],
+  "license": "Apache-2.0",
+  "author": "Vanja Petreski",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vpetreski/openloops-mcp-lock.git"
+  },
+  "homepage": "https://github.com/vpetreski/openloops-mcp-lock#readme",
+  "bugs": {
+    "url": "https://github.com/vpetreski/openloops-mcp-lock/issues"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "openloops-mcp-lock": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "example": "npm run build && node examples/rug-pull.ts",
+    "check": "npm run lint && npm run typecheck && npm test && npm run build",
+    "prepublishOnly": "npm run check"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  },
+  "peerDependencies": {
+    "nanosaas": "^0.16.1",
+    "openloops": "^0.34.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@types/node": "^24.0.0",
+    "eslint": "^10.17.0",
+    "nanosaas": "0.16.1",
+    "openloops": "0.34.2",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  }
+}

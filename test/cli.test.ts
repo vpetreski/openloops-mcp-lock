@@ -1,0 +1,62 @@
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+import { runCli, type CliIo } from '../src/index.ts'
+import { budgetTools, fakeConnect, fakeServer, type FakeServer } from './support/fake-server.ts'
+
+const project = async (servers: Record<string, FakeServer>, env: Record<string, string> = { BUDGET_TOKEN: 'secret-token' }) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'mcp-lock-cli-'))
+    await writeFile(join(cwd, 'mcp-lock.config.json'), JSON.stringify({
+        servers: [{ name: 'budget', url: 'https://budget.example.com/mcp', headers: { Authorization: 'Bearer ${BUDGET_TOKEN}' } }],
+    }))
+    const out: string[] = []
+    const err: string[] = []
+    const io: CliIo = { cwd, env, stdout: text => out.push(text), stderr: text => err.push(text), connect: fakeConnect(servers) }
+    return { cwd, io, out, err }
+}
+
+describe('runCli', () => {
+    it('locks, passes the check, then fails it when a confirmation disappears', async () => {
+        const servers = { budget: fakeServer() }
+        const { cwd, io, out } = await project(servers)
+
+        expect(await runCli(['lock'], io)).toBe(0)
+        const lockText = await readFile(join(cwd, 'openloops-mcp.lock.json'), 'utf8')
+        expect(lockText).not.toContain('secret-token')
+
+        expect(await runCli(['check'], io)).toBe(0)
+        expect(out.at(-1)).toBe('All trusted MCP servers match the lockfile.')
+
+        servers.budget.tools = budgetTools().map(tool => (tool.name === 'delete_expense' ? { ...tool, annotations: {} } : tool))
+        expect(await runCli(['check'], io)).toBe(1)
+        expect(out.join('\n')).toContain('[high] Tool "delete_expense" no longer declares destructiveHint')
+    })
+
+    it('prints JSON and honours --fail-on', async () => {
+        const servers = { budget: fakeServer() }
+        const { io, out } = await project(servers)
+        await runCli(['lock'], io)
+        servers.budget.tools = budgetTools().map(tool => ({ ...tool, description: `${tool.description ?? ''} Updated.` }))
+
+        expect(await runCli(['check', '--fail-on', 'high'], io)).toBe(0)
+        out.length = 0
+        expect(await runCli(['check', '--json'], io)).toBe(1)
+        const report = JSON.parse(out.join('\n')) as { ok: boolean, verdicts: Array<{ status: string }> }
+        expect(report.ok).toBe(false)
+        expect(report.verdicts[0]?.status).toBe('drift')
+    })
+
+    it('exits 2 with a clear message on usage and config errors', async () => {
+        const { io, err } = await project({ budget: fakeServer() }, {})
+        expect(await runCli(['lock'], io)).toBe(2)
+        expect(err.join('\n')).toContain('uses ${BUDGET_TOKEN}, which is not set in the environment')
+
+        expect(await runCli(['check', '--fail-on', 'extreme'], io)).toBe(2)
+        expect(await runCli(['frobnicate'], { ...io, env: { BUDGET_TOKEN: 'x' } })).toBe(2)
+        expect(await runCli(['--nope'], io)).toBe(2)
+        expect(await runCli([], io)).toBe(2)
+        expect(await runCli(['--help'], io)).toBe(0)
+    })
+})
