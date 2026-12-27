@@ -40,7 +40,7 @@ openloops. ESM, with types.
 ## Use it in CI
 
 List the servers your code trusts in `mcp-lock.config.json`. `${VAR}` in a header comes from the environment, so the
-file holds no secret, and neither does the lockfile: headers are never written.
+file holds no secret, and neither does the lockfile: headers are never written, and their values are masked in errors.
 
 ```json
 {
@@ -174,6 +174,10 @@ npm run check   # lint, typecheck, tests, build
 
 Tests run real MCP SDK clients and servers over the SDK's in-memory transport: no network, no MongoDB, no model.
 Releases are published from GitHub Actions with npm provenance.
+
+## Security
+
+Report a vulnerability privately: [SECURITY.md](SECURITY.md) says how, and what counts as one.
 
 ## License
 

@@ -15,6 +15,8 @@ All notable changes to this project are documented here. The format follows
 - A server that accepted the connection and never answered the MCP handshake kept its connection, and the CLI process,
   open for the SDK's 60 s after `--timeout` had passed. The connection now closes at the timeout, and a custom `connect`
   gets an `AbortSignal` as its second argument to do the same.
+- An error could contain a header value: fetch quotes a header it refuses, for example a token with a line break in it,
+  and a server may echo the request. Header values are now masked in the errors of a snapshot.
 - `check` ended with "All trusted MCP servers match the lockfile." when a server had changed below `--fail-on`.
 
 ## [0.1.0] - 2026-12-16
