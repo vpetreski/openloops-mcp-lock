@@ -37,6 +37,17 @@ describe('connectHttp (the default connect)', () => {
         expect(seen.every(headers => headers.authorization === 'Bearer user-1')).toBe(true)
     })
 
+    it('keeps header values out of the error when fetch refuses one or the server echoes one', async () => {
+        const headers = { Authorization: 'Bearer top-\nsecret' }
+        await expect(snapshotServer({ name: 'budget', url, headers })).rejects.toThrow(/^(?!.*(?:top-|secret)).*\*\*\*/s)
+
+        const echo = createServer((request, response) => { response.writeHead(401).end(`bad token ${request.headers.authorization?.split(' ')[1] ?? ''}`) })
+        await new Promise<void>(resolve => { echo.listen(0, '127.0.0.1', resolve) })
+        const echoUrl = `http://127.0.0.1:${String((echo.address() as AddressInfo).port)}/mcp`
+        await expect(snapshotServer({ name: 'echo', url: echoUrl, headers: { Authorization: 'Bearer user-1' } })).rejects.toThrow(/bad token \*\*\*$/)
+        await new Promise(resolve => { echo.close(resolve) })
+    })
+
     it('hangs up on a server that accepts the connection and never answers', async () => {
         let hungUp: () => void = () => undefined
         const closed = new Promise<void>(resolve => { hungUp = resolve })

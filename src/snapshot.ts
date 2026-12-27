@@ -44,6 +44,18 @@ export const connectHttp: ConnectMcp = async (server, signal) => {
     return { client, close: () => client.close() }
 }
 
+/**
+ * The error without the server's header values: fetch quotes a header it refuses, and a server may echo the request in
+ * an error body. The credential of a `Bearer x` value is also masked alone. The original is dropped, not kept as `cause`,
+ * because loggers print causes.
+ */
+const withoutHeaders = (error: unknown, headers: Record<string, string> = {}): unknown => {
+    const original = error instanceof Error ? error.message : String(error)
+    const secrets = Object.values(headers).flatMap(value => [value, value.slice(value.indexOf(' ') + 1)]).filter(secret => secret.trim().length >= 4)
+    const message = secrets.reduce((text, secret) => text.replaceAll(secret, '***'), original)
+    return message === original ? error : new Error(message)
+}
+
 /** The default time a snapshot may take, in milliseconds. */
 export const DEFAULT_TIMEOUT_MS = 10_000
 
@@ -64,6 +76,8 @@ export const snapshotServer = async (server: TrustedMcp, connect: ConnectMcp = c
     })
     try {
         return await Promise.race([work, timeout])
+    } catch (error) {
+        throw withoutHeaders(error, server.headers)
     } finally {
         clearTimeout(timer)
         work.catch(() => undefined)
