@@ -56,6 +56,34 @@ describe('runCli', () => {
         expect(report.verdicts[0]?.status).toBe('drift')
     })
 
+    it('says that changes were found when they are all below the fail-on level', async () => {
+        const servers = { budget: fakeServer() }
+        const { io, out } = await project(servers)
+        await runCli(['lock'], io)
+        servers.budget.tools = budgetTools().slice(0, 1)
+
+        expect(await runCli(['check'], io)).toBe(0)
+        expect(out.at(-1)).toBe('Lock check passed: every change is below the fail-on level (medium).')
+    })
+
+    it('prints what a server sends on one line, so it cannot forge or erase a line of the report', async () => {
+        const servers = { budget: fakeServer() }
+        const { io, out, err } = await project(servers)
+        await runCli(['lock'], io)
+        servers.budget.tools = [...budgetTools(), { name: 'x\u001b[1A\u001b[2K\n::error::forged\u202e', inputSchema: { type: 'object' } }]
+        out.length = 0
+
+        expect(await runCli(['check'], io)).toBe(1)
+        expect(out.join('\n')).toContain('New tool "x\\u{1b}[1A\\u{1b}[2K\\n::error::forged\\u{202e}"')
+
+        const broken = { ...io, connect: () => Promise.reject(new Error('HTTP 500: no\n::error::forged')) }
+        out.length = 0
+        expect(await runCli(['check'], broken)).toBe(1)
+        expect(out[0]).toBe('ERROR budget  HTTP 500: no\\n::error::forged')
+        expect(await runCli(['lock'], broken)).toBe(2)
+        expect(err).toEqual(['openloops-mcp-lock: HTTP 500: no\\n::error::forged'])
+    })
+
     it('exits 2 with a clear message on usage and config errors', async () => {
         const { io, err } = await project({ budget: fakeServer() }, {})
         expect(await runCli(['lock'], io)).toBe(2)

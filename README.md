@@ -103,12 +103,16 @@ an openloops agent and rates it:
 | --- | --- | --- |
 | `confirmation-removed` | high | `destructiveHint` went from `true` to absent or false: the tool now runs without the user's confirmation |
 | `tool-added` | high | the agent can call a tool nobody reviewed |
+| `tool-duplicated` | high | the server lists two tools with one name; openloops takes the first, confirmation rule included |
 | `parameters-changed` | high if a parameter was added, else medium | new inputs change what a call can do |
 | `description-changed` | medium | the model reads descriptions as instructions; this is how tool poisoning works |
 | `annotations-changed` | medium | any other annotation change, such as `readOnlyHint` |
 | `instructions-changed` | low | part of the manifest; openloops shows them to the model only for servers users add |
 | `tool-removed` | low | breaks flows, cannot widen what the agent does |
 | `manifest-changed` | medium | the hash changed in a way the diff does not show |
+
+The report shows control, bidi and zero-width characters in what a server sends as escapes, so a tool name or an HTTP
+error cannot forge or erase a line of a CI log. The `message` of a finding holds the original text.
 
 Findings come from the full tool lists, so a change past the 50 that openloops keeps in its diff is still seen.
 Each comparison also carries `openloopsNeedsUserReview`, what openloops' `needsUserReview()` says about the diff. It is

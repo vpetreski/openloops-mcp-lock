@@ -7,6 +7,7 @@ import type { Severity } from './compare.js'
 import { formatVerdict } from './format.js'
 import { DEFAULT_LOCKFILE, emptyLockfile, lockEntry, readLockfile, withServer, writeLockfile } from './lockfile.js'
 import { connectHttp, DEFAULT_TIMEOUT_MS, snapshotServer, type ConnectMcp } from './snapshot.js'
+import { printable } from './text.js'
 import { createVerifier } from './verify.js'
 import { PACKAGE_VERSION } from './version.js'
 
@@ -107,7 +108,9 @@ const check = async (servers: TrustedMcp[], { lockfile, failOn, json, timeoutMs 
     } else {
         for (const verdict of result.verdicts) io.stdout(formatVerdict(verdict))
         for (const name of locked) io.stdout(`note  ${name}  is in the lockfile but not in the config`)
-        io.stdout(result.ok ? 'All trusted MCP servers match the lockfile.' : `Lock check failed (fail-on: ${failOn}).`)
+        const drifted = result.verdicts.some(verdict => verdict.status === 'drift')
+        if (!result.ok) io.stdout(`Lock check failed (fail-on: ${failOn}).`)
+        else io.stdout(drifted ? `Lock check passed: every change is below the fail-on level (${failOn}).` : 'All trusted MCP servers match the lockfile.')
     }
     return result.ok ? 0 : 1
 }
@@ -147,7 +150,7 @@ export const runCli = async (argv: string[], io: CliIo): Promise<number> => {
         if (command === 'check') return await check(servers, { lockfile, failOn, json: values.json, timeoutMs }, io, connect)
         throw new UsageError(`Unknown command "${command}"`)
     } catch (error) {
-        io.stderr(`openloops-mcp-lock: ${error instanceof Error ? error.message : String(error)}`)
+        io.stderr(`openloops-mcp-lock: ${printable(error instanceof Error ? error.message : String(error))}`)
         const isUsage = error instanceof UsageError || (error instanceof TypeError && String((error as NodeJS.ErrnoException).code).startsWith('ERR_PARSE_ARGS'))
         if (isUsage) io.stderr('Run "openloops-mcp-lock --help" for usage.')
         return 2

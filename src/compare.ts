@@ -6,6 +6,7 @@ export type FindingKind =
     | 'confirmation-removed'
     | 'tool-added'
     | 'tool-removed'
+    | 'tool-duplicated'
     | 'parameters-changed'
     | 'description-changed'
     | 'annotations-changed'
@@ -68,7 +69,16 @@ const parameterNames = (tool: McpToolSnapshot): string[] => {
     return properties && typeof properties === 'object' ? Object.keys(properties) : []
 }
 
-const byName = (manifest: McpManifest): Map<string, McpToolSnapshot> => new Map(manifest.tools.map(tool => [tool.name, tool]))
+/** Every declaration of each name, in the server's order: MCP does not stop a server from listing a name twice. */
+const byName = (manifest: McpManifest): Map<string, [McpToolSnapshot, ...McpToolSnapshot[]]> => {
+    const tools = new Map<string, [McpToolSnapshot, ...McpToolSnapshot[]]>()
+    for (const tool of manifest.tools) {
+        const known = tools.get(tool.name)
+        if (known) known.push(tool)
+        else tools.set(tool.name, [tool])
+    }
+    return tools
+}
 
 const compareTool = (name: string, before: McpToolSnapshot, after: McpToolSnapshot): Finding[] => {
     const findings: Finding[] = []
@@ -126,18 +136,27 @@ export const compareManifests = (locked: McpManifest, live: McpManifest): Compar
         })
     }
 
-    for (const [name, tool] of after) {
-        const previous = before.get(name)
+    for (const [name, [tool, ...repeats]] of after) {
+        const [previous, ...previousRepeats] = before.get(name) ?? []
         if (previous) {
+            // openloops looks a tool up by name and takes the first, so that is the one to compare.
             findings.push(...compareTool(name, previous, tool))
-            continue
+        } else {
+            findings.push({
+                kind: 'tool-added',
+                severity: 'high',
+                tool: name,
+                message: `New tool "${name}"${destructiveHint(tool) ? ' (destructive)' : ''}: the agent can call it, and nobody reviewed it.`,
+            })
         }
-        findings.push({
-            kind: 'tool-added',
-            severity: 'high',
-            tool: name,
-            message: `New tool "${name}"${destructiveHint(tool) ? ' (destructive)' : ''}: the agent can call it, and nobody reviewed it.`,
-        })
+        if (!same(repeats, previousRepeats)) {
+            findings.push({
+                kind: 'tool-duplicated',
+                severity: 'high',
+                tool: name,
+                message: `The server lists ${String(repeats.length + 1)} tools named "${name}" (locked: ${String(previous ? previousRepeats.length + 1 : 0)}): openloops looks a tool up by name and takes the first, confirmation rule included.`,
+            })
+        }
     }
 
     for (const name of before.keys()) {
@@ -145,7 +164,7 @@ export const compareManifests = (locked: McpManifest, live: McpManifest): Compar
     }
 
     if (findings.length === 0) {
-        findings.push({ kind: 'manifest-changed', severity: 'medium', message: 'The manifest hash changed in a way no tool shows, for example a server that lists two tools with the same name.' })
+        findings.push({ kind: 'manifest-changed', severity: 'medium', message: 'The manifest hash changed in a way no tool shows.' })
     }
 
     const diff = diffManifests(locked, live)
