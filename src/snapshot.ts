@@ -8,8 +8,11 @@ import { PACKAGE_NAME, PACKAGE_VERSION } from './version.js'
 /** The part of an MCP SDK `Client` a snapshot needs, so tests and custom transports can pass their own. */
 export type McpListingClient = Pick<Client, 'listTools' | 'getInstructions'>
 
-/** Opens an MCP client for a server. The default speaks Streamable HTTP, like openloops does. */
-export type ConnectMcp = (server: TrustedMcp) => Promise<{ client: McpListingClient, close: () => Promise<void> }>
+/**
+ * Opens an MCP client for a server. The default speaks Streamable HTTP, like openloops does. `signal` aborts when the
+ * snapshot times out: stop connecting then, because there is no client yet for `close` to reach.
+ */
+export type ConnectMcp = (server: TrustedMcp, signal?: AbortSignal) => Promise<{ client: McpListingClient, close: () => Promise<void> }>
 
 /**
  * Takes the manifest of a connected server the way openloops does (`McpServer#inspect`): every page of
@@ -33,9 +36,10 @@ export const snapshotClient = async (client: McpListingClient, fetchedAt: Date =
 }
 
 /** Connects with the server's URL and headers over Streamable HTTP, the transport openloops supports. */
-export const connectHttp: ConnectMcp = async server => {
+export const connectHttp: ConnectMcp = async (server, signal) => {
     const client = new Client({ name: PACKAGE_NAME, version: PACKAGE_VERSION })
     const transport = new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: server.headers ?? {} } })
+    signal?.addEventListener('abort', () => { void client.close() }, { once: true })
     await client.connect(transport)
     return { client, close: () => client.close() }
 }
@@ -44,15 +48,19 @@ export const connectHttp: ConnectMcp = async server => {
 export const DEFAULT_TIMEOUT_MS = 10_000
 
 /**
- * Connects, snapshots and always closes the connection, also when the server does not answer within `timeoutMs`:
- * a hung server cannot pile up open connections.
+ * Connects, snapshots and always closes the connection, also when the server does not answer within `timeoutMs`, be it
+ * to the connection or to the listing: a hung server cannot pile up open connections or keep the process alive.
  */
 export const snapshotServer = async (server: TrustedMcp, connect: ConnectMcp = connectHttp, timeoutMs: number = DEFAULT_TIMEOUT_MS): Promise<McpManifest> => {
-    const opened = connect(server)
+    const abort = new AbortController()
+    const opened = connect(server, abort.signal)
     const work = opened.then(({ client }) => snapshotClient(client))
     let timer: NodeJS.Timeout | undefined
     const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => { reject(new Error(`MCP server "${server.name}" did not answer within ${timeoutMs} ms`)) }, timeoutMs)
+        timer = setTimeout(() => {
+            reject(new Error(`MCP server "${server.name}" did not answer within ${timeoutMs} ms`))
+            abort.abort()
+        }, timeoutMs)
     })
     try {
         return await Promise.race([work, timeout])

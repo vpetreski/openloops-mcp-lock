@@ -91,8 +91,8 @@ A server that drifted, is missing from the lockfile, moved to another URL or can
 Live manifests are cached for `cacheTtlMs` (default 60 s) per server **and per set of headers**, so tenants with
 different tokens never share a snapshot, and concurrent runs share one listing. Expired snapshots are swept on every
 call and the cache holds at most `cacheMaxEntries` (default 1 000, least recently used out first), so per-session
-tokens cannot grow it. A failed listing is never cached. Each listing has a `timeoutMs` (default 10 s), after which
-its connection is closed.
+tokens cannot grow it. A failed listing is never cached. Connecting and listing together have `timeoutMs` (default
+10 s), after which the connection is closed.
 
 ## What counts as drift
 
@@ -141,7 +141,7 @@ hashes; it is not tamper-proofing, so review lockfile changes like code.
 | `runCli(argv, io)` | the CLI as a function |
 
 `connect` defaults to Streamable HTTP with the server's headers, the transport openloops uses; pass your own to reach
-servers another way, or an in-memory client in tests.
+servers another way, or an in-memory client in tests. Its second argument is an `AbortSignal` that fires at the timeout.
 
 ## Example
 
