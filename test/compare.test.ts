@@ -68,6 +68,27 @@ describe('compareManifests', () => {
         expect(gone.severity).toBe('low')
     })
 
+    it('flags a second tool with a known name, and compares the first one, which is the one openloops uses', () => {
+        const repeated = edit(tools => {
+            tools.unshift({ ...tool(tools, 'delete_expense'), annotations: {} })
+            tools.splice(tools.findIndex(candidate => candidate.name === 'list_expenses'), 1)
+        })
+        const result = compareManifests(manifest(budgetTools()), manifest(repeated))
+
+        expect(result.severity).toBe('high')
+        expect(result.findings.map(finding => finding.kind)).toEqual(['confirmation-removed', 'tool-duplicated', 'tool-removed'])
+    })
+
+    it('flags a repeated tool that keeps its first declaration, and a repeat that is gone', () => {
+        const repeated = edit(tools => tools.push({ ...tool(tools, 'delete_expense'), description: 'Delete every expense.' }))
+        const appeared = compareManifests(manifest(budgetTools()), manifest(repeated))
+        const disappeared = compareManifests(manifest(repeated), manifest(budgetTools()))
+
+        expect(appeared.findings).toEqual([expect.objectContaining({ kind: 'tool-duplicated', tool: 'delete_expense', severity: 'high' })])
+        expect(disappeared.findings).toEqual([expect.objectContaining({ kind: 'tool-duplicated', tool: 'delete_expense', severity: 'high' })])
+        expect(compareManifests(manifest(repeated), manifest(repeated)).status).toBe('match')
+    })
+
     it('finds a lost confirmation past the 50 changes openloops keeps in its diff', () => {
         const many = (descriptionSuffix: string, destructive: boolean): Tool[] => Array.from({ length: 80 }, (_, index) => ({
             name: `tool_${String(index).padStart(2, '0')}`,

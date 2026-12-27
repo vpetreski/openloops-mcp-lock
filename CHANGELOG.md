@@ -3,6 +3,17 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- A server that listed a tool twice, first without `destructiveHint` and then as locked, passed the check when its only
+  other change was rated low. A repeated name is now a `tool-duplicated` finding, rated high, and the first tool with a
+  name is the one compared, because it is the one openloops uses.
+- Tool names, parameter names and HTTP errors reached the terminal unescaped, so a server could forge or erase lines of
+  the report, or print a GitHub Actions workflow command. Control and format characters are now shown as escapes.
+- `check` ended with "All trusted MCP servers match the lockfile." when a server had changed below `--fail-on`.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added
@@ -19,4 +30,5 @@ All notable changes to this project are documented here. The format follows
 - Hash parity with openloops (`buildManifest`), a self-checking lockfile, tests over the SDK's in-memory and Streamable
   HTTP transports, and an offline example.
 
+[Unreleased]: https://github.com/vpetreski/openloops-mcp-lock/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/vpetreski/openloops-mcp-lock/releases/tag/v0.1.0
