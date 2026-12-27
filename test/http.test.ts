@@ -6,7 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { snapshotServer } from '../src/index.ts'
+import { connectHttp, snapshotServer } from '../src/index.ts'
 import { budgetTools } from './support/fake-server.ts'
 
 const seen: IncomingHttpHeaders[] = []
@@ -35,5 +35,17 @@ describe('connectHttp (the default connect)', () => {
         expect(manifest.instructions).toBe('Budget tools.')
         expect(seen.length).toBeGreaterThan(0)
         expect(seen.every(headers => headers.authorization === 'Bearer user-1')).toBe(true)
+    })
+
+    it('hangs up on a server that accepts the connection and never answers', async () => {
+        let hungUp: () => void = () => undefined
+        const closed = new Promise<void>(resolve => { hungUp = resolve })
+        const silent = createServer((_, response) => { response.on('close', hungUp) })
+        await new Promise<void>(resolve => { silent.listen(0, '127.0.0.1', resolve) })
+        const silentUrl = `http://127.0.0.1:${String((silent.address() as AddressInfo).port)}/mcp`
+
+        await expect(snapshotServer({ name: 'silent', url: silentUrl }, connectHttp, 200)).rejects.toThrow('MCP server "silent" did not answer within 200 ms')
+        await closed // before the fix this took the SDK's own 60 s request timeout, past the test timeout
+        await new Promise(resolve => { silent.close(resolve) })
     })
 })

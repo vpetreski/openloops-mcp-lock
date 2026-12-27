@@ -12,6 +12,9 @@ All notable changes to this project are documented here. The format follows
   name is the one compared, because it is the one openloops uses.
 - Tool names, parameter names and HTTP errors reached the terminal unescaped, so a server could forge or erase lines of
   the report, or print a GitHub Actions workflow command. Control and format characters are now shown as escapes.
+- A server that accepted the connection and never answered the MCP handshake kept its connection, and the CLI process,
+  open for the SDK's 60 s after `--timeout` had passed. The connection now closes at the timeout, and a custom `connect`
+  gets an `AbortSignal` as its second argument to do the same.
 - `check` ended with "All trusted MCP servers match the lockfile." when a server had changed below `--fail-on`.
 
 ## [0.1.0] - 2026-12-16
