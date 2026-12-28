@@ -56,15 +56,15 @@
     "@modelcontextprotocol/sdk": "^1.32.2"
   },
   "peerDependencies": {
-    "nanosaas": "^0.16.1",
-    "openloops": "^0.34.2"
+    "nanosaas": ">=0.16.1 <0.24.0",
+    "openloops": ">=0.34.2 <0.54.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
     "@types/node": "^24.0.0",
     "eslint": "^10.17.0",
-    "nanosaas": "0.16.1",
-    "openloops": "0.34.2",
+    "nanosaas": "0.23.0",
+    "openloops": "0.53.0",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.76.0",
     "vitest": "^5.1.2"

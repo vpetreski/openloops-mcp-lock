@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Accepts openloops 0.34.2 to 0.53 and nanosaas 0.16.1 to 0.23. CI runs the tests against both ends of the range.
+
 ### Fixed
 
 - A server that listed a tool twice, first without `destructiveHint` and then as locked, passed the check when its only
