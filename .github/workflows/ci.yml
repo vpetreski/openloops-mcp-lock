@@ -28,6 +28,11 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: node examples/rug-pull.ts
+      - name: The oldest supported openloops
+        run: |
+          npm install --no-save --ignore-scripts openloops@0.34.2 nanosaas@0.16.1
+          npm run typecheck
+          npm test
       - name: Pack and smoke-test the published files
         run: |
           npm pack --dry-run

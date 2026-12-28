@@ -34,7 +34,7 @@ without changing openloops.
 npm install openloops-mcp-lock
 ```
 
-Peer dependencies: `openloops` ^0.34.2 and `nanosaas` ^0.16.1, which you already have. Node.js 24 or later, like
+Peer dependencies: `openloops` 0.34 to 0.53 and `nanosaas` 0.16 to 0.23, which you already have. Node.js 24 or later, like
 openloops. ESM, with types.
 
 ## Use it in CI
