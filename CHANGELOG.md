@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-27
+
 ### Changed
 
 - Accepts openloops 0.34.2 to 0.53 and nanosaas 0.16.1 to 0.23. CI runs the tests against both ends of the range.
@@ -39,5 +41,6 @@ All notable changes to this project are documented here. The format follows
 - Hash parity with openloops (`buildManifest`), a self-checking lockfile, tests over the SDK's in-memory and Streamable
   HTTP transports, and an offline example.
 
-[Unreleased]: https://github.com/vpetreski/openloops-mcp-lock/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/vpetreski/openloops-mcp-lock/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/vpetreski/openloops-mcp-lock/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/vpetreski/openloops-mcp-lock/releases/tag/v0.1.0

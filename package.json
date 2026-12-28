@@ -1,6 +1,6 @@
 {
   "name": "openloops-mcp-lock",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A lockfile for the trusted MCP servers of openloops agents: pin their tools, catch silent changes in CI and before every run",
   "keywords": [
     "openloops",
